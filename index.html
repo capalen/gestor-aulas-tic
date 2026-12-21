@@ -232,7 +232,7 @@
             </div>
             <div class="mt-6 flex justify-end gap-3">
                 <button onclick="closeModal()" class="px-4 py-2 text-gray-600 hover:bg-gray-100 rounded">Cancelar</button>
-                <button id="btn-confirm-res" onclick="confirmReservation()" class="px-4 py-2 bg-blue-600 text-white font-bold rounded hover:bg-blue-700">Guardar Reserva</button>
+                <button onclick="confirmReservation()" class="px-4 py-2 bg-blue-600 text-white font-bold rounded hover:bg-blue-700">Guardar Reserva</button>
             </div>
         </div>
     </div>
@@ -269,7 +269,6 @@
         let systemConfig = {};
         let allReservations = [];
         let pendingReservation = null;
-        let isSubmittingReservation = false;
 
         const defaultConfig = {
             schoolName: "IES Condes de Saldaña",
@@ -283,13 +282,6 @@
             ]
         };
 
-        function getLocalDayOfWeek(dateStr) {
-            if (!dateStr) return null;
-            const parts = dateStr.split('-').map(Number);
-            if (parts.length !== 3 || parts.some(Number.isNaN)) return null;
-            return new Date(parts[0], parts[1] - 1, parts[2]).getDay();
-        }
-
         async function initData() {
             try {
                 const configRef = doc(db, "configuracion", "general");
@@ -300,11 +292,9 @@
                 updateUIWithConfig();
 
                 onSnapshot(collection(db, "reservas"), (snapshot) => {
-                    allReservations = snapshot.docs.map(d => ({ id: d.id, ...d.data() }));
-                    renderSchedule();
-                    if (document.getElementById('tab-reserva').classList.contains('active') && document.getElementById('search-results').innerHTML !== '') {
-                        searchRooms();
-                    }
+                    allReservations = [];
+                    snapshot.forEach(doc => allReservations.push({ id: doc.id, ...doc.data() }));
+                    renderSchedule(); 
                     document.getElementById('loading-state').style.display = 'none';
                     document.getElementById('tab-reserva').classList.add('active');
                 });
@@ -316,17 +306,14 @@
         function updateUIWithConfig() {
             document.getElementById('ui-school-name').textContent = systemConfig.schoolName;
             const select = document.getElementById('schedule-room');
-            const prevSelected = select.value;
             select.innerHTML = '<option value="">-- Selecciona un aula/carro --</option>';
             systemConfig.rooms.forEach(room => { select.innerHTML += `<option value="${room.id}">${room.name}</option>`; });
-            if (prevSelected) select.value = prevSelected;
 
             const dateInput = document.getElementById('search-date');
             dateInput.min = systemConfig.startDate;
             dateInput.max = systemConfig.endDate;
-            const now = new Date();
-            const today = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
-            if(!dateInput.value && today >= systemConfig.startDate && today <= systemConfig.endDate) dateInput.value = today;
+            const today = new Date().toISOString().split('T')[0];
+            if(today >= systemConfig.startDate && today <= systemConfig.endDate) dateInput.value = today;
 
             document.getElementById('admin-school-name').value = systemConfig.schoolName;
             document.getElementById('admin-pin').value = systemConfig.adminPin;
@@ -338,12 +325,12 @@
 
         window.searchRooms = function() {
             const dateVal = document.getElementById('search-date').value;
-            const time = Number(document.getElementById('search-time').value);
+            const time = document.getElementById('search-time').value;
             const level = document.getElementById('search-level').value;
-            const students = parseInt(document.getElementById('search-students').value, 10) || 0;
+            const students = parseInt(document.getElementById('search-students').value);
 
             if(!dateVal) return alert("Selecciona una fecha");
-            const dayOfWeek = getLocalDayOfWeek(dateVal);
+            const dayOfWeek = new Date(dateVal).getDay();
             if(dayOfWeek === 0 || dayOfWeek === 6) return alert("Fin de semana cerrado.");
             if(systemConfig.holidays.some(h => h.date === dateVal)) return alert("Día festivo.");
 
@@ -352,10 +339,9 @@
 
             const usage = {};
             allReservations.forEach(res => {
-                const resDay = res.type === 'trimestre' ? Number(res.dayOfWeek) : getLocalDayOfWeek(res.date);
-                if(Number(res.time) === time && ((res.type === 'trimestre' && resDay === dayOfWeek) || (res.type === 'puntual' && res.date === dateVal))) {
+                if(res.time == time && ((res.type === 'trimestre' && res.dayOfWeek == dayOfWeek) || (res.type === 'puntual' && res.date === dateVal))) {
                     const roomCap = systemConfig.rooms.find(r => r.id === res.roomId)?.capacity || 100;
-                    const devicesUsed = res.numDevices ? Number(res.numDevices) : roomCap;
+                    const devicesUsed = res.numDevices ? res.numDevices : roomCap;
                     usage[res.roomId] = (usage[res.roomId] || 0) + devicesUsed;
                 }
             });
@@ -400,7 +386,7 @@
                         </div>
                         <p class="text-sm text-gray-500 mb-2"><i class="fas fa-desktop mr-1"></i>${capacityText}</p>
                         ${warningHTML}
-                        <button onclick="openReserveModal('${room.id}', '${dateVal}', ${time}, ${dayOfWeek}, ${room.currentAvailable || room.capacity}, '${room.type}', ${students})" class="mt-2 w-full bg-green-50 text-green-700 border border-green-300 font-bold py-1.5 rounded hover:bg-green-100 transition">Seleccionar</button>
+                        <button onclick="openReserveModal('${room.id}', '${dateVal}', '${time}', ${dayOfWeek}, ${room.currentAvailable || room.capacity}, '${room.type}', ${students})" class="mt-2 w-full bg-green-50 text-green-700 border border-green-300 font-bold py-1.5 rounded hover:bg-green-100 transition">Seleccionar</button>
                     </div>
                 `;
             });
@@ -408,15 +394,12 @@
 
         window.openReserveModal = function(roomId, date, time, dayOfWeek, availableCap, roomType, reqStudents) {
             const room = systemConfig.rooms.find(r => r.id === roomId);
-            pendingReservation = { roomId, date, time: Number(time), dayOfWeek: Number(dayOfWeek), roomName: room.name, roomType, availableCap };
+            pendingReservation = { roomId, date, time, dayOfWeek, roomName: room.name, roomType, availableCap };
             
             document.getElementById('modal-title').textContent = `Reservar ${room.name} (Hora ${time})`;
             document.getElementById('modal-warning').style.display = room.reqConserje ? 'block' : 'none';
             
             document.getElementById('res-cuaderno').checked = false;
-            document.getElementById('res-course').value = '';
-            document.getElementById('res-subject').value = '';
-            document.getElementById('res-type').value = 'puntual';
 
             const divDevices = document.getElementById('div-devices');
             const inputDevices = document.getElementById('res-devices');
@@ -437,59 +420,48 @@
         };
 
         window.confirmReservation = async function() {
-            if(!pendingReservation || isSubmittingReservation) return;
+            if(!pendingReservation) return;
 
             if(!document.getElementById('res-cuaderno').checked) {
                 return alert("⚠️ Es obligatorio marcar la casilla aceptando rellenar el cuaderno de aula.");
             }
 
-            const name = document.getElementById('res-name').value.trim();
-            const course = document.getElementById('res-course').value.trim();
-            const subject = document.getElementById('res-subject').value.trim();
+            const name = document.getElementById('res-name').value;
+            const course = document.getElementById('res-course').value;
+            const subject = document.getElementById('res-subject').value;
             const type = document.getElementById('res-type').value;
             if(!name || !course || !subject) return alert("Rellena todos los campos");
 
-            let numDevices = pendingReservation.availableCap;
+            let numDevices = null;
             if(pendingReservation.roomType === 'movil') {
-                numDevices = parseInt(document.getElementById('res-devices').value, 10);
+                numDevices = parseInt(document.getElementById('res-devices').value);
                 if (isNaN(numDevices) || numDevices < 1 || numDevices > pendingReservation.availableCap) {
                     return alert(`Por favor, indica un número válido de dispositivos (Máximo disponible: ${pendingReservation.availableCap}).`);
                 }
+            } else {
+                numDevices = pendingReservation.availableCap; 
             }
 
             const resData = {
                 roomId: pendingReservation.roomId,
                 date: pendingReservation.date,
-                time: Number(pendingReservation.time),
-                dayOfWeek: Number(pendingReservation.dayOfWeek),
+                time: pendingReservation.time,
+                dayOfWeek: pendingReservation.dayOfWeek,
                 name, course, subject, type,
-                numDevices,
+                numDevices: numDevices, 
                 timestamp: new Date().toISOString()
             };
 
-            const btn = document.getElementById('btn-confirm-res');
-            isSubmittingReservation = true;
-            btn.disabled = true;
-            btn.textContent = "Guardando...";
-
             try {
-                const docRef = await addDoc(collection(db, "reservas"), resData);
-                const roomName = pendingReservation.roomName;
-
-                if (!allReservations.some(r => r.id === docRef.id)) {
-                    allReservations.push({ id: docRef.id, ...resData });
-                }
-
+                addDoc(collection(db, "reservas"), resData);
                 closeModal();
-                alert(`¡Reserva guardada para ${roomName} (Hora ${resData.time})!`);
-                searchRooms();
-                renderSchedule();
+                alert(`¡Reserva guardada para ${pendingReservation.roomName}!`);
+                document.getElementById('res-name').value = '';
+                document.getElementById('res-course').value = '';
+                document.getElementById('res-subject').value = '';
+                setTimeout(() => { searchRooms(); }, 800); 
             } catch(e) {
-                alert("No se pudo confirmar la respuesta de red. Comprueba en 'Ver Horarios' tras pulsar F5 si se guardó.");
-            } finally {
-                isSubmittingReservation = false;
-                btn.disabled = false;
-                btn.textContent = "Guardar Reserva";
+                alert("Error de red. Comprueba en 'Ver Horarios' si se ha guardado.");
             }
         };
 
@@ -505,11 +477,7 @@
                 let tr = `<tr><td class="px-6 py-4 whitespace-nowrap text-sm font-medium text-gray-900 border-r bg-gray-50">${hour}ª Hora</td>`;
                 
                 days.forEach(day => {
-                    const resList = roomRes.filter(r => {
-                        if (Number(r.time) !== hour) return false;
-                        const resDay = r.type === 'trimestre' ? Number(r.dayOfWeek) : getLocalDayOfWeek(r.date);
-                        return resDay === day;
-                    });
+                    const resList = roomRes.filter(r => r.time == hour && (r.type === 'trimestre' ? r.dayOfWeek == day : new Date(r.date).getDay() == day));
                     
                     if(resList.length > 0) {
                         let cellContent = `<td class="px-2 py-2 border align-top h-full">`;
@@ -590,7 +558,7 @@
         window.addRoom = async function() {
             const name = document.getElementById('new-room-name').value;
             const location = document.getElementById('new-room-location').value;
-            const capacity = parseInt(document.getElementById('new-room-capacity').value, 10) || 0;
+            const capacity = parseInt(document.getElementById('new-room-capacity').value) || 0;
             const type = document.getElementById('new-room-type').value;
             if(!name) return;
             systemConfig.rooms.push({ id: 'r' + Date.now(), name, location, capacity, type, reqConserje: (type === 'movil') });
@@ -608,7 +576,7 @@
             if(!confirm("⚠️ Vas a borrar TODAS las reservas. ¿Seguro?")) return;
             if(prompt("Escribe el PIN:") !== systemConfig.adminPin) return alert("PIN Incorrecto.");
             const querySnapshot = await getDocs(collection(db, "reservas"));
-            await Promise.all(querySnapshot.docs.map(documento => deleteDoc(doc(db, "reservas", documento.id))));
+            querySnapshot.forEach(async (documento) => await deleteDoc(doc(db, "reservas", documento.id)));
             alert("✅ Sistema formateado."); renderSchedule();
         };
 
